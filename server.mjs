@@ -2365,7 +2365,7 @@ var require_websocket = __commonJS({
     var querystring = __require("querystring");
     var tls = __require("tls");
     var { randomBytes: randomBytes3, createHash: createHash2 } = __require("crypto");
-    var { Duplex, Readable } = __require("stream");
+    var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
     var Receiver2 = require_receiver();
@@ -4965,6 +4965,115 @@ function createShop(dir, seed, admin) {
   };
 }
 
+// ../naomen/src/tunnel.js
+import { spawn, execFileSync } from "node:child_process";
+import { existsSync, mkdirSync as mkdirSync2, chmodSync, renameSync as renameSync2, rmSync, createWriteStream } from "node:fs";
+import { networkInterfaces } from "node:os";
+import { join as join2 } from "node:path";
+import { Readable } from "node:stream";
+import { finished } from "node:stream/promises";
+var WIN = process.platform === "win32";
+var MAC = process.platform === "darwin";
+var FROM = process.env.CLOUDFLARED_URL || "https://github.com/cloudflare/cloudflared/releases/latest/download/";
+var ASSET = WIN ? "cloudflared-windows-amd64.exe" : MAC ? `cloudflared-darwin-${process.arch === "arm64" ? "arm64" : "amd64"}.tgz` : `cloudflared-linux-${process.arch === "arm64" ? "arm64" : "amd64"}`;
+function createTunnel(port, dir) {
+  const s = { state: "off", url: "", pct: 0, err: "" }, bin = join2(dir, WIN ? "cloudflared.exe" : "cloudflared");
+  let child = null, busy = false;
+  const works = (c) => {
+    try {
+      execFileSync(c, ["--version"], { stdio: "ignore", timeout: 15e3, windowsHide: true });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const find = () => existsSync(bin) && works(bin) ? bin : works("cloudflared") ? "cloudflared" : null;
+  async function download() {
+    s.state = "download";
+    s.pct = 0;
+    mkdirSync2(dir, { recursive: true });
+    const r = await fetch(FROM + ASSET, { signal: AbortSignal.timeout(6e5) });
+    if (!r.ok) throw new Error("下载失败，" + r.status);
+    const total = +r.headers.get("content-length") || 0, tmp = join2(dir, MAC ? "cloudflared.tgz" : "cloudflared.part");
+    let n = 0;
+    const body = Readable.fromWeb(r.body);
+    body.on("data", (c) => {
+      n += c.length;
+      if (total) s.pct = Math.floor(n / total * 100);
+    });
+    await finished(body.pipe(createWriteStream(tmp)));
+    if (MAC) {
+      execFileSync("tar", ["-xzf", tmp, "-C", dir]);
+      rmSync(tmp, { force: true });
+    } else renameSync2(tmp, bin);
+    if (!WIN) chmodSync(bin, 493);
+    if (!works(bin)) throw new Error("小工具下载好了，但打不开，可能被安全软件拦住了");
+    return bin;
+  }
+  async function start() {
+    if (busy || s.state === "up") return;
+    busy = true;
+    s.err = "";
+    s.url = "";
+    try {
+      s.state = "check";
+      const exe = find() || await download();
+      s.state = "start";
+      child = spawn(exe, ["tunnel", "--no-autoupdate", "--url", `http://localhost:${port}`], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      const me = child, url = await new Promise((ok, no) => {
+        let log = "";
+        const see = (b) => {
+          log = (log + b).slice(-8e3);
+          const m = log.match(/https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com/);
+          if (m) ok(m[0]);
+        };
+        me.stdout.on("data", see);
+        me.stderr.on("data", see);
+        me.on("error", no);
+        me.on("exit", () => {
+          no(new Error("连接没有建立成功，请检查网络后再试"));
+          if (child === me) {
+            child = null;
+            s.state = "off";
+            s.url = "";
+          }
+        });
+        setTimeout(() => no(new Error("等了 40 秒还没有连上，请检查网络后再试")), 4e4);
+      });
+      s.state = "wait";
+      for (let i = 0; i < 25; i++) {
+        try {
+          const j = await (await fetch(url + "/health", { signal: AbortSignal.timeout(5e3) })).json();
+          if (j.app === "naomen") break;
+        } catch {
+        }
+        await new Promise((f) => setTimeout(f, 1200));
+      }
+      if (!child) throw new Error("连接断开了，请再试一次");
+      s.url = url;
+      s.state = "up";
+      console.log(`
+  联机链接： ${url}
+`);
+    } catch (e) {
+      child?.kill();
+      child = null;
+      s.state = "off";
+      s.err = /fetch failed|ENOTFOUND|ETIMEDOUT|timeout/i.test(e.message) ? "网络连不上 Cloudflare 或 GitHub，请检查网络后再试" : e.message;
+    } finally {
+      busy = false;
+    }
+  }
+  const stop = () => {
+    child?.kill();
+    child = null;
+  };
+  process.on("exit", stop);
+  const lan = () => Object.values(networkInterfaces()).flat().filter((a) => a && a.family === "IPv4" && !a.internal && /^(192\.168|10\.|172\.(1[6-9]|2\d|3[01]))/.test(a.address)).map((a) => `http://${a.address}:${port}/`).slice(0, 2);
+  const mine = (req) => /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host || "") && /^(::1|127\.|::ffff:127\.)/.test(req.socket.remoteAddress || "") && !req.headers["cf-connecting-ip"];
+  return { start, mine, info: () => ({ state: s.state, url: s.url, pct: s.pct, err: s.err, lan: lan() }) };
+}
+
 // ../naomen/src/server.js
 var PORT = process.env.PORT || 3e3;
 var file = (n) => {
@@ -5013,6 +5122,7 @@ async function relay(name, res) {
 var ice = [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }];
 if (process.env.TURN_URL) ice.push({ urls: process.env.TURN_URL.split(","), username: process.env.TURN_USER, credential: process.env.TURN_PASS });
 var shop = createShop(process.env.DATA_DIR || fileURLToPath(new URL("./data/", import.meta.url)), new URL("./shop.json", import.meta.url), process.env.ADMIN_KEY);
+var tunnel = createTunnel(PORT, fileURLToPath(new URL("./tools/", import.meta.url)));
 var rooms = /* @__PURE__ */ new Map();
 var newCode = () => {
   const A2 = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -5025,7 +5135,13 @@ var server = http.createServer((req, res) => {
   const path = req.url.split("?")[0];
   if (path === "/health") {
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-    return res.end(JSON.stringify({ app: "naomen", ice }));
+    return res.end(JSON.stringify({ app: "naomen", ice, ...tunnel.mine(req) && { net: tunnel.info() } }));
+  }
+  if (path === "/tunnel") {
+    const ok = req.method === "POST" && req.headers["x-naomen"] === "1" && tunnel.mine(req);
+    if (ok) tunnel.start();
+    res.writeHead(ok ? 200 : 403, { "content-type": "application/json", "cache-control": "no-store" });
+    return res.end(JSON.stringify(ok ? tunnel.info() : {}));
   }
   const d = path.match(/^\/dota\/((?:heroes\/icons|items)\/[a-z0-9_]{2,40}\.png)$/);
   if (d) return relay(d[1], res);
