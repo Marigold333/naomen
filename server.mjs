@@ -2364,7 +2364,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
-    var { randomBytes: randomBytes3, createHash: createHash2 } = __require("crypto");
+    var { randomBytes: randomBytes3, createHash: createHash3 } = __require("crypto");
     var { Duplex, Readable: Readable2 } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -3071,7 +3071,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest = createHash2("sha1").update(key + GUID).digest("base64");
+        const digest = createHash3("sha1").update(key + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -3456,7 +3456,7 @@ var require_websocket_server = __commonJS({
     var EventEmitter = __require("events");
     var http2 = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash: createHash2 } = __require("crypto");
+    var { createHash: createHash3 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -3770,7 +3770,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest = createHash2("sha1").update(key + GUID).digest("base64");
+        const digest = createHash3("sha1").update(key + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -3857,11 +3857,11 @@ var require_websocket_server = __commonJS({
   }
 });
 
-// ../naomen/src/server.js
+// ../meitounao/src/server.js
 import http from "node:http";
 import { readFileSync as readFileSync2 } from "node:fs";
 import { gzipSync } from "node:zlib";
-import { randomBytes as randomBytes2 } from "node:crypto";
+import { randomBytes as randomBytes2, createHash as createHash2 } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 // node_modules/ws/wrapper.mjs
@@ -3874,7 +3874,7 @@ var import_subprotocol = __toESM(require_subprotocol(), 1);
 var import_websocket = __toESM(require_websocket(), 1);
 var import_websocket_server = __toESM(require_websocket_server(), 1);
 
-// ../naomen/src/dota.js
+// ../meitounao/src/dota.js
 var DOTA = [
   [
     "dota_hero",
@@ -3917,7 +3917,7 @@ var DOTA = [
   ]
 ];
 
-// ../naomen/src/packs.js
+// ../meitounao/src/packs.js
 var RAW = [
   [
     "animal",
@@ -4263,7 +4263,7 @@ var PACKS = RAW.map(([id, name, icon, qs, cards]) => ({
   cards: parseCards(cards)
 }));
 
-// ../naomen/src/engine.js
+// ../meitounao/src/engine.js
 var LOOKS = 12;
 var MAX_PLAYERS = 8;
 var BOARD = 24;
@@ -4352,7 +4352,6 @@ var Room = class {
       turnId: 0,
       guess: null,
       hist: [],
-      music: 1,
       first: 0,
       top: 0,
       customs: [],
@@ -4493,7 +4492,6 @@ var Room = class {
       last: this.last,
       left: this.timer ? Math.max(0, this.ends - Date.now()) : 0,
       dur: this.dur,
-      music: this.music,
       top: this.top,
       rank: this.first,
       customs: this.customs.map((c) => ({ id: c.id, name: c.name, n: c.cards.length })),
@@ -4825,12 +4823,8 @@ var Room = class {
         return this.cast({ t: "lv", id, v: Math.max(0, Math.min(1, +m.v || 0)) }, id);
       case "fx": {
         const now = Date.now();
-        if (now - p.fxAt < 250 || !["paper", "whistle", "spill", "popcorn", "cat", "record"].includes(m.k)) return;
+        if (now - p.fxAt < 250 || !["paper", "whistle", "spill", "popcorn", "cat"].includes(m.k)) return;
         p.fxAt = now;
-        if (m.k === "record") {
-          this.music = (this.music + 1) % 4;
-          this.sync();
-        }
         return this.cast({ t: "fx", k: m.k, id, to: this.get(m.to)?.id ?? null });
       }
     }
@@ -4900,7 +4894,7 @@ var Room = class {
   }
 };
 
-// ../naomen/src/shopd.js
+// ../meitounao/src/shopd.js
 import { readFileSync, mkdirSync, writeFileSync, renameSync } from "node:fs";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { gzip } from "node:zlib";
@@ -5035,7 +5029,7 @@ function createShop(dir, seed, admin) {
   };
 }
 
-// ../naomen/src/tunnel.js
+// ../meitounao/src/tunnel.js
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync as mkdirSync2, chmodSync, renameSync as renameSync2, rmSync, createWriteStream } from "node:fs";
 import { networkInterfaces } from "node:os";
@@ -5114,7 +5108,7 @@ function createTunnel(port, dir) {
       for (let i = 0; i < 25; i++) {
         try {
           const j = await (await fetch(url + "/health", { signal: AbortSignal.timeout(5e3) })).json();
-          if (j.app === "naomen") break;
+          if (j.app === "meitounao") break;
         } catch {
         }
         await new Promise((f) => setTimeout(f, 1200));
@@ -5144,7 +5138,7 @@ function createTunnel(port, dir) {
   return { start, mine, info: () => ({ state: s.state, url: s.url, pct: s.pct, err: s.err, lan: lan() }) };
 }
 
-// ../naomen/src/server.js
+// ../meitounao/src/server.js
 var PORT = process.env.PORT || 3e3;
 var file = (n) => {
   let b;
@@ -5161,6 +5155,14 @@ var file = (n) => {
 var FILES = { "/": ["index.html", "text/html; charset=utf-8", "no-cache"], "/characters.bin": ["characters.bin", "application/octet-stream", "public, max-age=86400"] };
 for (const k in FILES) FILES[k] = { ...file(FILES[k][0]), type: FILES[k][1], cache: FILES[k][2] };
 FILES["/index.html"] = FILES["/"];
+var bgm = {};
+for (const k of ["ost", "main"]) try {
+  const b = readFileSync2(new URL(`./${k}.mp3`, import.meta.url));
+  FILES[`/${k}.mp3`] = { b, type: "audio/mpeg", cache: "public, max-age=31536000, immutable" };
+  bgm[k] = createHash2("sha1").update(b).digest("hex").slice(0, 10);
+} catch {
+  console.log(`  没有找到 ${k}.mp3，${k === "ost" ? "大厅" : "对局"}里不会有背景音乐`);
+}
 var own = [];
 for (const k of ["wait", "right", "wrong"]) for (const [e, type] of [["mp3", "audio/mpeg"], ["ogg", "audio/ogg"], ["wav", "audio/wav"], ["m4a", "audio/mp4"]]) {
   let b;
@@ -5221,10 +5223,10 @@ var server = http.createServer((req, res) => {
   const path = req.url.split("?")[0];
   if (path === "/health") {
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-    return res.end(JSON.stringify({ app: "naomen", ice, sfx: own, ...tunnel.mine(req) && { net: tunnel.info() } }));
+    return res.end(JSON.stringify({ app: "meitounao", ice, sfx: own, bgm, ...tunnel.mine(req) && { net: tunnel.info() } }));
   }
   if (path === "/tunnel") {
-    const ok = req.method === "POST" && req.headers["x-naomen"] === "1" && tunnel.mine(req);
+    const ok = req.method === "POST" && req.headers["x-meitounao"] === "1" && tunnel.mine(req);
     if (ok) tunnel.start();
     res.writeHead(ok ? 200 : 403, { "content-type": "application/json", "cache-control": "no-store" });
     return res.end(JSON.stringify(ok ? tunnel.info() : {}));
@@ -5237,7 +5239,7 @@ var server = http.createServer((req, res) => {
     res.writeHead(404);
     return res.end("404");
   }
-  const z = /gzip/.test(req.headers["accept-encoding"] || "");
+  const z = f.z && /gzip/.test(req.headers["accept-encoding"] || "");
   res.writeHead(200, { "content-type": f.type, "cache-control": f.cache, vary: "accept-encoding", "x-size": f.b.length, ...z && { "content-encoding": "gzip" } });
   res.end(z ? f.z : f.b);
 });
@@ -5321,5 +5323,5 @@ setInterval(() => wss.clients.forEach((ws) => {
   ws.ping();
 }), 2e4);
 server.listen(PORT, () => console.log(`
-  脑门上是谁 已启动： http://localhost:${PORT}
+  没头脑 meitounao 已启动： http://localhost:${PORT}
 `));
