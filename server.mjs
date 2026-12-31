@@ -4278,7 +4278,7 @@ var shuffle = (a) => {
   return a;
 };
 var clean = (s, n) => Array.from(String(s ?? "").replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e]/g, "").trim()).slice(0, n).join("");
-var T = { deal: 5e3, answer: 25e3, talk: 6e4, result: 4500, drum: 3200, show: 4e3, roundEnd: 2e4 };
+var T = { deal: 5e3, answer: 25e3, talk: 6e4, result: 4500, decide: 15e3, drum: 3200, show: 4e3, roundEnd: 2e4 };
 function judge(text, card, pack) {
   let m = text.match(/名字里有「(.+?)」/);
   if (m) return card.name.includes(m[1]) ? "y" : "n";
@@ -4352,11 +4352,14 @@ var Room = class {
       turnId: 0,
       guess: null,
       hist: [],
-      music: 0,
+      music: 1,
       first: 0,
       top: 0,
       customs: [],
       lastPack: null,
+      last: null,
+      idle: 0,
+      aimed: false,
       settings: { packs: ["animal"], rounds: 3, laps: 6, askSec: 60, unique: false },
       dead: false
     });
@@ -4413,6 +4416,13 @@ var Room = class {
     p.on = true;
     clearTimeout(p.gone);
     if (this.cards.length) this.sendCards(p);
+    if (this.last && this.last !== p.id && this.todo(p) && ["ask", "final"].includes(this.phase)) {
+      this.last = null;
+      if (this.phase === "final") {
+        this.advance();
+        return p;
+      }
+    }
     this.sync();
     return p;
   }
@@ -4425,7 +4435,11 @@ var Room = class {
     clearTimeout(p.gone);
     p.gone = setTimeout(() => this.remove(id), 9e4);
     if (this.hostId === id) this.hostId = this.humans()[0]?.id ?? id;
-    if (this.turn === id && this.phase === "ask") this.advance();
+    if (this.last === id && ["ask", "final"].includes(this.phase)) {
+      const n = this.turnId;
+      setTimeout(() => !this.dead && !p.on && this.last === id && this.turnId === n && ["ask", "final"].includes(this.phase) && this.endRound(), 15e3);
+      this.sync();
+    } else if (this.turn === id && ["ask", "result"].includes(this.phase)) this.advance();
     else {
       this.checkVotes();
       this.sync();
@@ -4476,6 +4490,7 @@ var Room = class {
       round: this.round,
       lap: this.lap,
       turn: this.turn,
+      last: this.last,
       left: this.timer ? Math.max(0, this.ends - Date.now()) : 0,
       dur: this.dur,
       music: this.music,
@@ -4550,6 +4565,8 @@ var Room = class {
     this.guess = null;
     this.hist = [];
     this.first = 0;
+    this.last = null;
+    this.idle = 0;
     this.players.forEach((p) => this.sendCards(p));
     this.pos = -1;
     this.go("deal", T.deal, () => this.advance());
@@ -4557,15 +4574,24 @@ var Room = class {
   todo(p) {
     return p && !p.solved && !p.dead && !p.spect && p.on;
   }
+  // 只剩一个在线的人还没猜（其他人都猜过了）：返回这个人
+  lone() {
+    const a = this.players.filter((p) => this.todo(p));
+    return a.length === 1 && this.players.some((p) => p.solved || p.dead) ? a[0] : null;
+  }
   advance() {
     this.q = null;
     this.guess = null;
     this.players.forEach((p) => p.vote = null);
-    if (!this.players.some((p) => this.todo(p))) return this.endRound();
+    const n = this.players.filter((p) => this.todo(p)).length;
+    if (!n || this.last) return this.endRound();
+    const one = this.lone();
+    if (one) return this.lastTurn(one);
+    if (!this.settings.laps && this.idle >= n * 2) return this.endRound();
     for (let i = 0; i <= this.order.length; i++) {
       if (++this.pos >= this.order.length) {
         this.pos = 0;
-        if (++this.lap > this.settings.laps) {
+        if (++this.lap > this.settings.laps && this.settings.laps) {
           this.lap = this.settings.laps;
           return this.endRound();
         }
@@ -4574,12 +4600,34 @@ var Room = class {
       if (this.todo(p)) {
         this.turn = p.id;
         const tid = ++this.turnId;
-        this.go("ask", this.settings.askSec * 1e3, () => this.advance());
+        this.go("ask", this.settings.askSec * 1e3, () => {
+          this.idle++;
+          this.advance();
+        });
         if (p.bot) this.later(2200 + rnd(1800), () => this.turnId === tid && this.phase === "ask", () => this.botAsk(p));
         return;
       }
     }
     this.endRound();
+  }
+  // 最后一个人：只能再问一个问题，问完必须猜，不能跳过。猜完或时间到，本回合结束
+  lastTurn(p) {
+    this.last = this.turn = p.id;
+    const tid = ++this.turnId;
+    this.go("ask", this.settings.askSec * 1e3, () => this.finalGuess());
+    if (p.bot) this.later(2200 + rnd(1800), () => this.turnId === tid && this.phase === "ask", () => this.botAsk(p));
+  }
+  finalGuess() {
+    const p = this.get(this.last);
+    if (!this.todo(p)) return this.endRound();
+    this.q = null;
+    this.players.forEach((x) => x.vote = null);
+    this.pick = null;
+    this.go("final", this.settings.askSec * 1e3, () => this.todo(p) && this.cards[this.pick] ? this.tryGuess(p, this.pick) : this.endRound());
+    if (p.bot) this.later(1800 + rnd(1500), () => this.phase === "final" && this.last === p.id, () => {
+      const c = this.cand(p);
+      this.tryGuess(p, c[rnd(c.length)]);
+    });
   }
   later(ms, ok, fn) {
     setTimeout(() => {
@@ -4591,6 +4639,7 @@ var Room = class {
   ask(p, text) {
     if (this.phase !== "ask" || this.turn !== p.id) return;
     text = clean(text, 40);
+    this.idle = 0;
     this.q = { by: p.id, text };
     const id = ++this.qid;
     this.players.forEach((x) => x.vote = null);
@@ -4614,18 +4663,23 @@ var Room = class {
     if (this.phase !== "answer" || !this.get(this.q.by)?.bot && this.players.some((p) => p.id !== this.q.by && this.talks(p))) return;
     if (this.players.every((p) => p.vote || !p.on || p.id === this.q.by || this.talks(p))) this.settle();
   }
-  settle() {
+  log() {
     const c = { y: 0, n: 0, u: 0 };
     this.players.forEach((p2) => p2.vote && c[p2.vote]++);
     const n = c.y + c.n + c.u;
     if (n || this.q.text) this.hist = [...this.hist, { by: this.q.by, text: this.q.text, lap: this.lap, ...c }].slice(-60);
     const p = this.get(this.q.by);
     if (p?.bot) this.botLearn(p, this.q.text, c);
-    this.go("result", n ? T.result : 1200, () => this.advance());
+    return n;
+  }
+  settle() {
+    const n = this.log(), p = this.get(this.q.by);
+    this.aimed = false;
+    this.go("result", n && !this.last && p?.on && !p.bot && this.todo(p) ? T.decide : n ? T.result : 1200, () => this.last ? this.finalGuess() : this.advance());
   }
   tryGuess(p, card) {
-    if (!["ask", "answer", "result"].includes(this.phase) || p.solved || p.dead || p.spect || !Number.isInteger(card) || !this.cards[card]) return;
-    const back = { phase: this.phase, left: Math.max(1500, this.ends - Date.now()), cb: this.cb, dur: this.dur };
+    if (this.turn !== p.id || !["ask", "answer", "result", "final"].includes(this.phase) || p.solved || p.dead || p.spect || !Number.isInteger(card) || !this.cards[card]) return;
+    this.idle = 0;
     this.guess = { by: p.id, card, stage: "drum", ok: card === p.card };
     this.go("guess", T.drum, () => {
       const g = this.guess, ok = g.ok;
@@ -4642,14 +4696,7 @@ var Room = class {
       }
       p.score += g.gain;
       p.gain += g.gain;
-      this.go("guess", T.show, () => {
-        this.guess = null;
-        if (!this.players.some((x) => this.todo(x))) return this.endRound();
-        if (this.turn === p.id && back.phase !== "answer") return this.advance();
-        if (back.phase === "ask" && !this.todo(this.get(this.turn))) return this.advance();
-        this.go(back.phase, back.left, back.cb, back.dur);
-        this.checkVotes();
-      });
+      this.go("guess", T.show, () => this.advance());
     });
   }
   endRound() {
@@ -4685,7 +4732,7 @@ var Room = class {
   }
   botAsk(p) {
     const c = this.cand(p);
-    if (c.length === 1 || c.length <= 5 && this.lap === this.settings.laps || c.length === 2 && Math.random() < 0.35) return this.tryGuess(p, c[rnd(c.length)]);
+    if (c.length === 1 || c.length <= 5 && this.lap === this.settings.laps && !this.last || c.length === 2 && !this.last && Math.random() < 0.35 || !this.settings.laps && !this.last && Math.random() < (this.lap - 6) * 0.15) return this.tryGuess(p, c[rnd(c.length)]);
     const texts = new Set((this.pack.qs ?? []).map((q) => q.text));
     for (const i of c) {
       const n = [...this.cards[i].name];
@@ -4727,15 +4774,35 @@ var Room = class {
         return;
       case "guess":
         return this.tryGuess(p, m.card);
-      case "skip":
-        if (this.turn === id && this.phase === "ask") this.advance();
+      case "pick":
+        if (this.last === id && this.phase === "final" && Number.isInteger(m.card)) this.pick = m.card;
         return;
+      case "skip": {
+        if (this.turn !== id || !["ask", "answer", "result"].includes(this.phase)) return;
+        this.idle = 0;
+        if (this.last) return this.phase === "answer" ? this.settle() : this.finalGuess();
+        if (this.phase === "answer") this.log();
+        return this.advance();
+      }
+      case "aim": {
+        if (this.turn !== id || this.phase !== "result" || this.last || this.aimed) return;
+        this.aimed = true;
+        if (this.ends - Date.now() < T.decide) this.go("result", T.decide, this.cb);
+        return;
+      }
+      case "peek": {
+        const d = this.customs.find((c) => c.id === m.id), now = Date.now();
+        if (!d || now - (p.peekAt || 0) < 700) return;
+        p.peekAt = now;
+        return p.send?.({ t: "peek", id: d.id, cards: d.cards.map(({ name, img, k, url, hue }) => ({ name, img, k, url, hue })) });
+      }
       case "flip":
         if (Number.isInteger(m.i) && this.cards[m.i] && !p.solved && !p.dead) {
-          p.out.has(m.i) ? p.out.delete(m.i) : p.out.add(m.i);
+          (typeof m.out === "boolean" ? m.out : !p.out.has(m.i)) ? p.out.add(m.i) : p.out.delete(m.i);
           this.sync();
         }
         return;
+      // 直接说明要推倒还是立起，不会因为丢消息而颠倒
       case "seen": {
         if (!this.settings.unique || p.solved || p.dead || !this.cards.length) return;
         this.players.forEach((x) => x !== p && x.card != null && !x.spect && p.out.add(x.card));
@@ -4776,9 +4843,12 @@ var Room = class {
           const ok = [...new Set(m.packs)].filter((x) => this.packOf(x));
           if (ok.length) s.packs = ok;
         }
-        if ([1, 3, 5].includes(m.rounds)) s.rounds = m.rounds;
-        if ([4, 6, 8].includes(m.laps)) s.laps = m.laps;
-        if ([30, 60, 90].includes(m.askSec)) s.askSec = m.askSec;
+        const num = (k, a, b) => {
+          if (Number.isFinite(m[k])) s[k] = Math.max(a, Math.min(b, Math.round(m[k])));
+        };
+        num("rounds", 1, 7);
+        num("laps", 0, 99);
+        num("askSec", 10, 600);
         if (typeof m.unique === "boolean") s.unique = m.unique;
         return this.sync();
       }
@@ -4936,11 +5006,11 @@ function createShop(dir, seed, admin) {
     }
     if (id === "export") return isAdmin(m.key) ? out(200, dump()) : no(403, "管理密码不对");
     if (typeof m.key !== "string" || m.key.length < 1 || m.key.length > 200) return no(400, "缺少钥匙");
-    const own = sha(m.key);
+    const own2 = sha(m.key);
     if (op === "del") {
       const d2 = all.get(id);
       if (!d2) return out(200, {});
-      if (!same(d2.own, own) && !isAdmin(m.key)) return no(403, "只有发布的人能删除");
+      if (!same(d2.own, own2) && !isAdmin(m.key)) return no(403, "只有发布的人能删除");
       drop(id);
       save();
       return out(200, {});
@@ -4950,16 +5020,16 @@ function createShop(dir, seed, admin) {
     const d = checkDeck(m.deck);
     if (!d) return no(400, "至少要有 8 张卡");
     const old = all.get(m.id);
-    if (old && !same(old.own, own)) return no(403, "只有发布的人能更新");
+    if (old && !same(old.own, own2)) return no(403, "只有发布的人能更新");
     if (!old) {
       if (all.size >= MAX || bytes > MAX_BYTES) return no(507, "工坊已经放满了");
       let c = 0;
-      for (const x of all.values()) if (x.own === own) c++;
+      for (const x of all.values()) if (x.own === own2) c++;
       if (c >= MINE) return no(400, `每人最多发布 ${MINE} 个词库`);
     }
     let nid = old?.id ?? (/^[A-Z0-9]{6}$/.test(m.id) ? m.id : "");
     while (!nid || !old && all.has(nid)) nid = [...randomBytes(6)].map((b) => A[b % A.length]).join("");
-    put({ id: nid, name: d.name, by: word(m.by, 10) || "匿名", cards: d.cards, at: Date.now(), uses: old?.uses ?? 0, own });
+    put({ id: nid, name: d.name, by: word(m.by, 10) || "匿名", cards: d.cards, at: Date.now(), uses: old?.uses ?? 0, own: own2 });
     save();
     return out(200, { id: nid });
   };
@@ -5091,6 +5161,22 @@ var file = (n) => {
 var FILES = { "/": ["index.html", "text/html; charset=utf-8", "no-cache"], "/characters.bin": ["characters.bin", "application/octet-stream", "public, max-age=86400"] };
 for (const k in FILES) FILES[k] = { ...file(FILES[k][0]), type: FILES[k][1], cache: FILES[k][2] };
 FILES["/index.html"] = FILES["/"];
+var own = [];
+for (const k of ["wait", "right", "wrong"]) for (const [e, type] of [["mp3", "audio/mpeg"], ["ogg", "audio/ogg"], ["wav", "audio/wav"], ["m4a", "audio/mp4"]]) {
+  let b;
+  try {
+    b = readFileSync2(new URL(`./${k}.${e}`, import.meta.url));
+  } catch {
+    continue;
+  }
+  if (b.length > 5e6) {
+    console.error(`  ${k}.${e} 超过 5 MB，没有使用`);
+    continue;
+  }
+  FILES["/sfx/" + k] = { b, z: gzipSync(b), type, cache: "no-cache" };
+  own.push(k);
+  break;
+}
 var DOTA2 = process.env.DOTA_CDN ? [process.env.DOTA_CDN] : ["cdn.cloudflare", "cdn.akamai", "cdn"].map((h) => `https://${h}.steamstatic.com/apps/dota2/images/dota_react/`);
 var dota = /* @__PURE__ */ new Map();
 async function grab(name) {
@@ -5135,7 +5221,7 @@ var server = http.createServer((req, res) => {
   const path = req.url.split("?")[0];
   if (path === "/health") {
     res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-    return res.end(JSON.stringify({ app: "naomen", ice, ...tunnel.mine(req) && { net: tunnel.info() } }));
+    return res.end(JSON.stringify({ app: "naomen", ice, sfx: own, ...tunnel.mine(req) && { net: tunnel.info() } }));
   }
   if (path === "/tunnel") {
     const ok = req.method === "POST" && req.headers["x-naomen"] === "1" && tunnel.mine(req);
